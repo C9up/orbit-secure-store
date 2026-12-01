@@ -13,6 +13,9 @@
  * page — so here every call rejects with `E_ORBIT_SECURE_STORE_UNAVAILABLE`.
  */
 import type { Exception } from "@c9up/flare";
+// Not `export * as errors from`: React Native's Babel preset (what Metro runs
+// over node_modules) does not transform an export namespace, and the bundle fails.
+import * as errors from "./errors.js";
 import { E_ORBIT_SECURE_STORE_UNAVAILABLE } from "./errors.js";
 import {
 	type BiometricStatus,
@@ -21,13 +24,13 @@ import {
 	type SetItemOptions,
 } from "./store.js";
 
-export * as errors from "./errors.js";
 export type {
 	BiometricStatus,
 	GetItemOptions,
 	PromptText,
 	SetItemOptions,
 } from "./store.js";
+export { errors };
 
 function unavailable(): Exception {
 	return new E_ORBIT_SECURE_STORE_UNAVAILABLE([

@@ -14,13 +14,13 @@ import {
 	type SetItemOptions,
 } from "./store.js";
 
-export * as errors from "./errors.js";
 export type {
 	BiometricStatus,
 	GetItemOptions,
 	PromptText,
 	SetItemOptions,
 } from "./store.js";
+export { errors };
 
 /** The codes the native module rejects with, each to its error. */
 const NATIVE_CODES: ReadonlyMap<string, ErrorClass<[string]>> = new Map([
