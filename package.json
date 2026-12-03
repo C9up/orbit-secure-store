@@ -1,6 +1,6 @@
 {
   "name": "@c9up/orbit-secure-store",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Orbit secure store — strings kept encrypted on the phone (Android Keystore), optionally behind a biometric check",
   "license": "MIT",
   "repository": {
