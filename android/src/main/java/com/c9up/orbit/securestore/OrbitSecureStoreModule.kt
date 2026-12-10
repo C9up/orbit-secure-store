@@ -10,11 +10,11 @@ import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
-import com.facebook.react.bridge.Arguments
-import com.facebook.react.bridge.Promise
-import com.facebook.react.bridge.ReactApplicationContext
-import com.facebook.react.bridge.ReadableMap
-import com.facebook.react.bridge.UiThreadUtil
+import com.c9up.orbit.modules.OrbitContext
+import com.c9up.orbit.modules.OrbitMap
+import com.c9up.orbit.modules.OrbitMethod
+import com.c9up.orbit.modules.OrbitModule
+import com.c9up.orbit.modules.OrbitPromise
 import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -24,8 +24,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Strings kept encrypted on the phone. Each value is AES-256-GCM ciphertext
- * in a file of the app's no-backup directory — a backup restored elsewhere
- * would carry ciphertext without the key that reads it — under a key that
+ * in a file of the app's no-backup directory (a backup restored elsewhere
+ * would carry ciphertext without the key that reads it), under a key that
  * never leaves the Android Keystore. A value set with `requireAuthentication`
  * has a key of its own that only a strong biometric check unlocks, once per
  * use, and that enrolling a new fingerprint invalidates.
@@ -39,15 +39,13 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * Nothing here logs a value, a key's material or a ciphertext.
  */
-class OrbitSecureStoreModule(context: ReactApplicationContext) : NativeOrbitSecureStoreSpec(context) {
-    override fun getName(): String = NAME
-
-    private fun dir(): File = File(reactApplicationContext.noBackupFilesDir, DIR).apply { mkdirs() }
+class OrbitSecureStoreModule(context: OrbitContext) : OrbitModule(context) {
+    private fun dir(): File = File(context.applicationContext.noBackupFilesDir, DIR).apply { mkdirs() }
 
     private fun file(key: String): AtomicFile = AtomicFile(File(dir(), fileName(key)))
 
     /** Where 0.1.0 kept a value: a file named by the bare key (never written now). */
-    private fun legacyFile(key: String): File = File(File(reactApplicationContext.noBackupFilesDir, LEGACY_DIR), key)
+    private fun legacyFile(key: String): File = File(File(context.applicationContext.noBackupFilesDir, LEGACY_DIR), key)
 
     /** Drop a value 0.1.0 kept, and its directory once nothing is left in it. */
     private fun dropLegacy(key: String) {
@@ -88,14 +86,14 @@ class OrbitSecureStoreModule(context: ReactApplicationContext) : NativeOrbitSecu
         }
     }
 
-    private fun validKey(key: String, promise: Promise): Boolean {
+    private fun validKey(key: String, promise: OrbitPromise): Boolean {
         if (KEY_PATTERN.matches(key) && key != "." && key != "..") return true
         promise.reject(INVALID_KEY, "a key is 1 to 128 of A-Z a-z 0-9 . _ -")
         return false
     }
 
     /** Runs `work` off the UI thread and turns a failure into a named rejection. */
-    private fun guarded(promise: Promise, work: () -> Unit) {
+    private fun guarded(promise: OrbitPromise, work: () -> Unit) {
         try {
             work()
         } catch (error: KeyPermanentlyInvalidatedException) {
@@ -106,7 +104,8 @@ class OrbitSecureStoreModule(context: ReactApplicationContext) : NativeOrbitSecu
         }
     }
 
-    override fun setItem(key: String, value: String, options: ReadableMap, promise: Promise) {
+    @OrbitMethod
+    fun setItem(key: String, value: String, options: OrbitMap, promise: OrbitPromise) {
         if (!validKey(key, promise)) return
         val auth = options.hasKey("requireAuthentication") && options.getBoolean("requireAuthentication")
         guarded(promise) {
@@ -131,7 +130,8 @@ class OrbitSecureStoreModule(context: ReactApplicationContext) : NativeOrbitSecu
         }
     }
 
-    override fun getItem(key: String, options: ReadableMap, promise: Promise) {
+    @OrbitMethod
+    fun getItem(key: String, options: OrbitMap, promise: OrbitPromise) {
         if (!validKey(key, promise)) return
         guarded(promise) {
             val current = file(key).let { if (it.baseFile.exists()) it.readFully() else null }
@@ -185,7 +185,8 @@ class OrbitSecureStoreModule(context: ReactApplicationContext) : NativeOrbitSecu
         }
     }
 
-    override fun deleteItem(key: String, promise: Promise) {
+    @OrbitMethod
+    fun deleteItem(key: String, promise: OrbitPromise) {
         if (!validKey(key, promise)) return
         guarded(promise) {
             file(key).delete()
@@ -195,22 +196,23 @@ class OrbitSecureStoreModule(context: ReactApplicationContext) : NativeOrbitSecu
         }
     }
 
-    override fun biometricStatus(promise: Promise) {
-        val status = BiometricManager.from(reactApplicationContext).canAuthenticate(BIOMETRIC_STRONG)
+    @OrbitMethod
+    fun biometricStatus(promise: OrbitPromise) {
+        val status = BiometricManager.from(context.applicationContext).canAuthenticate(BIOMETRIC_STRONG)
         promise.resolve(
-            Arguments.createMap().apply {
-                putBoolean(
-                    "hardware",
-                    status != BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE &&
-                        status != BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE,
-                )
-                putBoolean("enrolled", status == BiometricManager.BIOMETRIC_SUCCESS)
-            },
+            mapOf(
+                "hardware" to
+                    (
+                        status != BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE &&
+                            status != BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE
+                    ),
+                "enrolled" to (status == BiometricManager.BIOMETRIC_SUCCESS),
+            ),
         )
     }
 
-    private fun enrolled(promise: Promise): Boolean {
-        val status = BiometricManager.from(reactApplicationContext).canAuthenticate(BIOMETRIC_STRONG)
+    private fun enrolled(promise: OrbitPromise): Boolean {
+        val status = BiometricManager.from(context.applicationContext).canAuthenticate(BIOMETRIC_STRONG)
         if (status == BiometricManager.BIOMETRIC_SUCCESS) return true
         promise.reject(NO_BIOMETRICS, "this phone has no strong biometric enrolled to protect the value")
         return false
@@ -256,8 +258,8 @@ class OrbitSecureStoreModule(context: ReactApplicationContext) : NativeOrbitSecu
     }
 
     /** Unlock `cipher` with a biometric prompt, then hand it to `use`. */
-    private fun authenticate(cipher: Cipher, options: ReadableMap, promise: Promise, use: (Cipher) -> Unit) {
-        val activity = reactApplicationContext.currentActivity
+    private fun authenticate(cipher: Cipher, options: OrbitMap, promise: OrbitPromise, use: (Cipher) -> Unit) {
+        val activity = context.currentActivity
         if (activity !is FragmentActivity) {
             promise.reject(FAILED, "no activity on screen to ask for the biometric check")
             return
@@ -272,7 +274,7 @@ class OrbitSecureStoreModule(context: ReactApplicationContext) : NativeOrbitSecu
                 .setNegativeButtonText(text("promptCancel", "Cancel"))
                 .setAllowedAuthenticators(BIOMETRIC_STRONG)
                 .build()
-        UiThreadUtil.runOnUiThread {
+        context.runOnUiThread {
             val prompt =
                 BiometricPrompt(
                     activity,

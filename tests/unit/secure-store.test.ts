@@ -2,11 +2,11 @@
  * The phone's secure store through the app's module (a fake here, holding
  * values as the Keystore-backed module would), and the browser's refusal.
  */
+import { installFakeModules } from "@c9up/orbit/modules/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => {
-	Reflect.deleteProperty(globalThis, "__turboModuleProxy");
-	Reflect.deleteProperty(globalThis, "nativeModuleProxy");
+	Reflect.deleteProperty(globalThis, "__orbitNative");
 	vi.resetModules();
 });
 
@@ -56,9 +56,7 @@ describe("on a phone", () => {
 
 	it("keeps, reads and forgets a value through the app's module", async () => {
 		const fake = fakeModule();
-		Reflect.set(globalThis, "nativeModuleProxy", {
-			OrbitSecureStore: fake.module,
-		});
+		installFakeModules({ OrbitSecureStore: fake.module });
 		const store = await import("../../src/index.rn.js");
 		expect(await store.getItem("session")).toBeNull();
 		await store.setItem("session", "jwt.abc");
@@ -93,9 +91,7 @@ describe("on a phone", () => {
 		] as const) {
 			vi.resetModules();
 			const fake = fakeModule(answer);
-			Reflect.set(globalThis, "nativeModuleProxy", {
-				OrbitSecureStore: fake.module,
-			});
+			installFakeModules({ OrbitSecureStore: fake.module });
 			const store = await import("../../src/index.rn.js");
 			await store.setItem("db-key", "secret", { requireAuthentication: true });
 			const error = await store.getItem("db-key").catch((e: unknown) => e);
@@ -106,9 +102,7 @@ describe("on a phone", () => {
 
 	it("refuses a key that is not a plain name before anything crosses, and an app without the module", async () => {
 		const fake = fakeModule();
-		Reflect.set(globalThis, "nativeModuleProxy", {
-			OrbitSecureStore: fake.module,
-		});
+		installFakeModules({ OrbitSecureStore: fake.module });
 		const store = await import("../../src/index.rn.js");
 		for (const key of ["", "../x", "a/b", ".", "x".repeat(129)]) {
 			await expect(store.setItem(key, "v")).rejects.toMatchObject({
@@ -117,7 +111,7 @@ describe("on a phone", () => {
 		}
 		expect(fake.calls).toEqual([]);
 		vi.resetModules();
-		Reflect.set(globalThis, "nativeModuleProxy", {});
+		installFakeModules({});
 		const bare = await import("../../src/index.rn.js");
 		await expect(bare.getItem("session")).rejects.toMatchObject({
 			code: "E_ORBIT_SECURE_STORE_UNAVAILABLE",

@@ -1,10 +1,12 @@
 /**
- * `@c9up/orbit-secure-store` on a phone: the app's OrbitSecureStore TurboModule
- * (android/…/OrbitSecureStoreModule.kt), which React Native's autolinking adds
- * to an app built by `ream android:*`. React Native's bundler takes this file
- * in place of index.ts; it exports what index.ts exports.
+ * `@c9up/orbit-secure-store` on a phone: the app's OrbitSecureStore module
+ * (android/…/OrbitSecureStoreModule.kt), which `ream android:*` registers in
+ * orbit's native module registry. The phone's bundler takes this file in place
+ * of index.ts (the `react-native` condition and field); it exports what
+ * index.ts exports.
  */
 import type { ErrorClass, Exception } from "@c9up/flare";
+import { hasNativeModule, nativeModule } from "@c9up/orbit/modules";
 import * as errors from "./errors.js";
 import {
 	type BiometricStatus,
@@ -56,46 +58,21 @@ interface NativeSecureStore {
 	biometricStatus(): Promise<BiometricStatus>;
 }
 
-function isNativeSecureStore(value: unknown): value is NativeSecureStore {
-	return (
-		typeof value === "object" &&
-		value !== null &&
-		["setItem", "getItem", "deleteItem", "biometricStatus"].every(
-			(name) => typeof Reflect.get(value, name) === "function",
-		)
-	);
-}
-
-/**
- * OrbitSecureStore, as TurboModuleRegistry finds a module: the TurboModule
- * proxy, then `nativeModuleProxy` — the only one a bridgeless app installs.
- */
-function lookup(): NativeSecureStore | undefined {
-	const proxy: unknown = Reflect.get(globalThis, "__turboModuleProxy");
-	if (typeof proxy === "function") {
-		const module: unknown = Reflect.apply(proxy, undefined, [
-			"OrbitSecureStore",
-		]);
-		if (isNativeSecureStore(module)) return module;
-	}
-	const modules: unknown = Reflect.get(globalThis, "nativeModuleProxy");
-	if (typeof modules === "object" && modules !== null) {
-		const module: unknown = Reflect.get(modules, "OrbitSecureStore");
-		if (isNativeSecureStore(module)) return module;
-	}
-	return undefined;
-}
-
-let cached: NativeSecureStore | undefined;
+const NAME = "OrbitSecureStore";
 
 function native(): NativeSecureStore {
-	cached ??= lookup();
-	if (cached === undefined) {
+	let present = false;
+	try {
+		present = hasNativeModule(NAME);
+	} catch {
+		// No registry at all: the same answer as no module.
+	}
+	if (!present) {
 		throw new errors.E_ORBIT_SECURE_STORE_UNAVAILABLE([
-			"the OrbitSecureStore module is not in the app: build it with `ream android:*`, whose autolinking adds it",
+			"the OrbitSecureStore module is not in the app: build it with `ream android:*`, which registers it",
 		]);
 	}
-	return cached;
+	return nativeModule<NativeSecureStore>(NAME);
 }
 
 function prompt(text: PromptText = {}): NativePrompt {
