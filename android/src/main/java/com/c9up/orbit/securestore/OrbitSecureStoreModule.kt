@@ -1,10 +1,15 @@
 package com.c9up.orbit.securestore
 
+import android.app.Activity
+import android.hardware.biometrics.BiometricManager as PlatformManager
+import android.hardware.biometrics.BiometricPrompt as PlatformPrompt
 import android.os.Build
+import android.os.CancellationSignal
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import androidx.annotation.RequiresApi
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricPrompt
@@ -260,46 +265,101 @@ class OrbitSecureStoreModule(context: OrbitContext) : OrbitModule(context) {
     /** Unlock `cipher` with a biometric prompt, then hand it to `use`. */
     private fun authenticate(cipher: Cipher, options: OrbitMap, promise: OrbitPromise, use: (Cipher) -> Unit) {
         val activity = context.currentActivity
-        if (activity !is FragmentActivity) {
+        if (activity == null) {
             promise.reject(FAILED, "no activity on screen to ask for the biometric check")
             return
         }
         val text = { name: String, fallback: String ->
             if (options.hasKey(name) && !options.getString(name).isNullOrEmpty()) options.getString(name) ?: fallback else fallback
         }
+        val texts = PromptTexts(text("promptTitle", "Unlock"), text("promptSubtitle", ""), text("promptCancel", "Cancel"))
+        val prompt = Prompts.of(activity is FragmentActivity, Build.VERSION.SDK_INT)
+        context.runOnUiThread {
+            when {
+                prompt == Prompt.ANDROIDX && activity is FragmentActivity -> androidxPrompt(activity, cipher, texts, promise, use)
+                prompt == Prompt.PLATFORM && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ->
+                    platformPrompt(activity, cipher, texts, promise, use)
+                else -> promise.reject(FAILED, "the biometric check needs Android 9 or later in this app")
+            }
+        }
+    }
+
+    private class PromptTexts(val title: String, val subtitle: String, val cancel: String)
+
+    private fun ended(code: Int, message: CharSequence, promise: OrbitPromise) {
+        // The platform's codes, which androidx keeps: 10 user cancelled,
+        // 13 negative button, 5 cancelled by the system (the app left).
+        val cancelled =
+            code == BiometricPrompt.ERROR_USER_CANCELED ||
+                code == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                code == BiometricPrompt.ERROR_CANCELED
+        promise.reject(if (cancelled) CANCELLED else AUTH_FAILED, message.toString())
+    }
+
+    private fun unlocked(cipher: Cipher?, promise: OrbitPromise, use: (Cipher) -> Unit) {
+        if (cipher == null) promise.reject(FAILED, "the biometric check returned no key") else use(cipher)
+    }
+
+    private fun androidxPrompt(
+        activity: FragmentActivity,
+        cipher: Cipher,
+        texts: PromptTexts,
+        promise: OrbitPromise,
+        use: (Cipher) -> Unit,
+    ) {
         val info =
             BiometricPrompt.PromptInfo.Builder()
-                .setTitle(text("promptTitle", "Unlock"))
-                .setSubtitle(text("promptSubtitle", ""))
-                .setNegativeButtonText(text("promptCancel", "Cancel"))
+                .setTitle(texts.title)
+                .setSubtitle(texts.subtitle)
+                .setNegativeButtonText(texts.cancel)
                 .setAllowedAuthenticators(BIOMETRIC_STRONG)
                 .build()
-        context.runOnUiThread {
-            val prompt =
-                BiometricPrompt(
-                    activity,
-                    ContextCompat.getMainExecutor(activity),
-                    object : BiometricPrompt.AuthenticationCallback() {
-                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                            val unlocked = result.cryptoObject?.cipher
-                            if (unlocked == null) {
-                                promise.reject(FAILED, "the biometric check returned no key")
-                            } else {
-                                use(unlocked)
-                            }
-                        }
+        val prompt =
+            BiometricPrompt(
+                activity,
+                ContextCompat.getMainExecutor(activity),
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) =
+                        unlocked(result.cryptoObject?.cipher, promise, use)
 
-                        override fun onAuthenticationError(code: Int, message: CharSequence) {
-                            val cancelled =
-                                code == BiometricPrompt.ERROR_USER_CANCELED ||
-                                    code == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
-                                    code == BiometricPrompt.ERROR_CANCELED
-                            promise.reject(if (cancelled) CANCELLED else AUTH_FAILED, message.toString())
-                        }
-                    },
-                )
-            prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+                    override fun onAuthenticationError(code: Int, message: CharSequence) = ended(code, message, promise)
+                },
+            )
+        prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+    }
+
+    /** The platform's prompt, from a plain Activity such as orbit's host. */
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun platformPrompt(
+        activity: Activity,
+        cipher: Cipher,
+        texts: PromptTexts,
+        promise: OrbitPromise,
+        use: (Cipher) -> Unit,
+    ) {
+        val executor = activity.mainExecutor
+        val builder =
+            PlatformPrompt.Builder(activity)
+                .setTitle(texts.title)
+                .setNegativeButton(texts.cancel, executor) { _, _ ->
+                    promise.reject(CANCELLED, "the biometric check was cancelled")
+                }
+        if (texts.subtitle.isNotEmpty()) builder.setSubtitle(texts.subtitle)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setAllowedAuthenticators(PlatformManager.Authenticators.BIOMETRIC_STRONG)
         }
+        // Below Android 11 a crypto-bound check takes a strong biometric only.
+        builder.build().authenticate(
+            PlatformPrompt.CryptoObject(cipher),
+            CancellationSignal(),
+            executor,
+            object : PlatformPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: PlatformPrompt.AuthenticationResult) =
+                    unlocked(result.cryptoObject?.cipher, promise, use)
+
+                override fun onAuthenticationError(code: Int, message: CharSequence) = ended(code, message, promise)
+            },
+        )
     }
 
     companion object {

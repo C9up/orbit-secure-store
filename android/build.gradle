@@ -36,6 +36,9 @@ repositories {
 dependencies {
     // @c9up/orbit's Android library, which the app includes under this name.
     implementation project(":c9up-orbit")
-    // The biometric prompt from API 23 (the platform's needs 28; apps start at 24).
+    // The biometric prompt in a FragmentActivity, from API 23 (the platform's,
+    // which orbit's plain OrbitActivity shows, needs 28; apps start at 24).
     implementation "androidx.biometric:biometric:1.1.0"
+    // Prompts is plain Kotlin: its tests run on the JVM.
+    testImplementation "junit:junit:4.13.2"
 }

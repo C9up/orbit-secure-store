@@ -21,6 +21,9 @@ if ((await biometricStatus()).enrolled) {
   set with `requireAuthentication` has a key of its own that only a strong
   biometric check unlocks, each time, and that enrolling a new fingerprint
   invalidates — the value is then gone (`E_ORBIT_SECURE_STORE_INVALIDATED`).
+  The check is the platform's biometric prompt from Android 9 on orbit's own
+  host (a plain Activity), androidx.biometric's in a FragmentActivity; a
+  plain Activity below Android 9 has none (`E_ORBIT_SECURE_STORE_FAILED`).
   A Kotlin module of orbit's native registry, which `ream android:*` registers
   in the app. Nothing logs a value. Every key has a value of its own
   (`token`, `token.bak` and `token.new` never touch one another), sealed with
